@@ -104,10 +104,13 @@ never executed live and never rendered. Build:
   directly, two live lab daemons (`bcd-wake` PID 69618, `bcd-b-free` PID 69073, both hitting
   `ollama:deepseek-r1:14b` on a 180s interval) were competing for the same local Ollama server
   during the test. A concurrent-call retest failed 100% (4/4 timeouts, `HTTP:000`, curl exit 28)
-  while those daemons were active, directly confirming the contention. **Protocol, not yet
-  executed cleanly:** pause any Ollama-consuming lab daemon (`kill -STOP <pid>`, resume with
-  `kill -CONT <pid>`) before any latency-sensitive measurement or experiment run — then re-measure
-  for a trustworthy number. This directly sets turns-per-wall-clock-minute for batch runs and is
+  while those daemons were active, directly confirming the contention. **Retested with `bcd-wake`/`bcd-b-free` paused — hypothesis only partially confirmed.**
+2 of 4 calls still failed (60s timeout, `HTTP:000`) even with daemon contention removed; the
+2 that succeeded took 39.3s and 42.1s — slower than several contaminated-run calls. Daemon
+contention is not the sole cause of instability/slowness; something else (likely model
+eviction/reload between calls, or genuine hardware limits for a 7B model on this machine) is
+also in play and needs separate investigation before trusting any latency figure for
+calibration. Daemons have been resumed (`kill -CONT`, confirmed). This directly sets turns-per-wall-clock-minute for batch runs and is
   a prerequisite for defining what one turn represents in time (below) — do not use the
   contaminated numbers above as the final calibration input.
 - **`MANUAL_GENERATE` calibration, resolved:** the engine gives one decision per agent per turn
