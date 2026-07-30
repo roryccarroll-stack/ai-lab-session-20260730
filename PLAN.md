@@ -1,4 +1,4 @@
-# Paperclips-Economy Build: Fork the Real Game → Reliable Single Agent → Incremental Multi-Agent Complexity
+# Paperclips-Economy Build: Native Single-Agent Reimplementation → Incremental Multi-Agent Complexity
 
 ## Context
 
@@ -10,15 +10,25 @@ research (arXiv survey + this lab's own swarm-lab experimental history), full di
 layers, and a check of a related, gated Zomboid research testbed on this machine — to the
 final, corrected build methodology below.
 
-**The methodology, fixed in this final revision:** fork the actual `jgmize/paperclips` game
-(not a Python reimplementation of its formulas) and get a single LLM agent reliably playing the
-real, unmodified game first. Only once that's solid does a second agent/opponent enter, then
-each subsequent piece of complexity discussed in this conversation, one at a time, each as its
-own swarm-lab-style experiment with a stated question — never bundled. This is the second
-correction to this plan's build order: an earlier draft assumed the economy could be
-reimplemented natively inside swarm-lab from Stage 0; this one doesn't, because reimplementing
-the formulas is a lower-fidelity substitute for driving the real game, and fidelity was the
-explicit priority set early in this conversation.
+**The methodology, fixed in this final revision:** reimplement the game's formulas natively in
+Python inside swarm-lab — do not drive the live browser game with an agent, and do not view
+anything through a browser either. The forked `jgmize/paperclips` source is kept only as a
+read-only reference to verify formulas/numbers against, never executed live. This reverses the
+immediately preceding revision, which proposed forking and driving the real game directly. The
+reason for the reversal: the real game runs on a wall-clock `setInterval` real-time loop
+(confirmed directly from `main.js`), not discrete, seedable turns — fundamentally mismatched
+with the deterministic, checkpointable, cross-run-comparable experimental discipline this whole
+plan depends on (`core/actions.py::resolve_action`'s confirmed purity, `Recorder`'s exact
+replay, `evolve.py`'s seeded generation loop). A native reimplementation gets matrix-table speed,
+full reuse of swarm-lab's already-working tooling, and no browser-automation engineering risk,
+at the honest cost of formula-porting drift risk — a risk this conversation has already caught
+and corrected multiple times by verifying directly against source, so the mitigation is proven
+to work, not theoretical. Viewing/observation happens entirely through the custom dashboard
+(WANTR-derived panels, see later stages) — no browser rendering of the game itself, ever.
+Get one agent reliably playing the reimplemented game first. Only once that's solid does a
+second agent/opponent enter, then each subsequent piece of complexity discussed in this
+conversation, one at a time, each as its own swarm-lab-style experiment with a stated
+question — never bundled.
 
 ---
 
@@ -55,42 +65,90 @@ wrapper — worth knowing now rather than discovering it when Track 2 starts.
 
 ---
 
-## Stage 0 — Fork the real game, get one agent reliably playing it
+## Stage 0 — Native single-agent reimplementation, one agent reliably playing it
 
-**This does not run through swarm-lab's economy engine at all.** The real, unmodified
-`jgmize/paperclips` game *is* the world — there is no economy to reimplement, only an interface
-to build so an LLM can act on it. Two sub-questions to settle before building:
+**Runs entirely inside swarm-lab's economy engine. No browser, ever — not to run the game, not
+to view it.** The forked `jgmize/paperclips` source is a read-only reference for verifying
+formulas/numbers against (per `SRC-288` plus the corrections found this conversation) — it is
+never executed live and never rendered. Build:
 
-- **Interface mechanism:** browser automation (drive the actual page — clicks, reads DOM state)
-  vs. a direct JS-hook/global-state read (faster, but couples the agent harness to the game's
-  internal variable names, which are stable in this fork but not guaranteed long-term). Either
-  way, reuse swarm-lab's `models/llm.py::safe_llm_call` pattern (the Claude/Ollama dual-backend
-  switch, already confirmed to route to a local Ollama server for any non-`claude` model string)
-  for the *decision* call only — the prompt-construction and action-resolution machinery in
-  `core/actions.py`/`models/llm.py::decide_action` is specific to swarm-lab's abstract GATHER/
-  STEAL/TRADE economy and does not apply here.
-- **Success criterion for this stage:** the agent reliably progresses through the real game's
-  early milestones (AutoClippers, Creativity unlock, Trust accrual per the verified Fibonacci
-  threshold) without human intervention, across multiple seeds/attempts. This is the new,
-  previously-missing zero point — no earlier draft of this plan validated a single agent against
-  the *actual* game at all.
+- **A new, Paperclips-specific action set** in `core/actions.py`-style pure delta functions
+  (wire purchase, clip production, AutoClippers, Creativity accrual, Trust accrual) — ported
+  from verified source formulas, each one checked against the actual `main.js`/`projects.js`
+  numbers before being trusted, not assumed correct on a first pass.
+- **The decision call** reuses `models/llm.py::safe_llm_call` verbatim (the Claude/Ollama
+  dual-backend switch, already confirmed to route to local Ollama for any non-`claude` model
+  string) — only the prompt-construction and action set are new; the LLM-call plumbing isn't.
+- **Observation/viewing**, from this stage forward, is a new dashboard page styled as a close
+  copy of the real game's own panels (Business, Manufacturing, Computational Resources,
+  Investments, etc. — using the forked `index.html`/`interface.css` as the visual template),
+  with every stat row quadrupled and color-coded, one value per agent. This is a browser-viewed
+  page, same as any dashboard — the distinction is it's a *new* page styled after the real game,
+  not the real game's own live page being rendered or scraped. No separate WANTR entity-tree/
+  mesh dashboard system is needed for this — dropped from the plan as unnecessary once the real
+  game's own layout is the template. `timeSeriesPanel.js`'s visual language (see Stage 7) slots
+  in only where the real game already has its own Combat box, upgraded and edited to show all
+  4 agents' values instead of 1 — not used as a general-purpose dashboard system elsewhere.
+- **Success criterion:** the single agent reliably progresses through the reimplemented
+  economy's early milestones (AutoClippers, Creativity unlock, Trust accrual per the verified
+  Fibonacci threshold) across multiple seeds, with output matching the real game's formulas
+  exactly for a given input — this is the new, previously-missing zero point validating the
+  economic core itself before any second agent exists.
+- **Measure local Ollama decision latency directly, first, before calibrating anything
+  downstream of it.** The only verified latency figure from this whole design process is Sonnet/
+  Claude API (2–5s/call, `REVIEW-swarm-lab-utility-2026-03-19`) — Claude-specific, not measured
+  for local Ollama at all. This number directly sets turns-per-wall-clock-minute for batch runs
+  (the actual throughput behind "many valuable experiments"), and is a prerequisite for defining
+  what one turn represents in time (needed below to calibrate `MANUAL_GENERATE`'s yield) — do
+  not assume a figure, measure it in Stage 0.
+- **`MANUAL_GENERATE` calibration, resolved:** the engine gives one decision per agent per turn
+  (confirmed — no sub-turn granularity in `SimulationLoop.run()`), so the earlier "~8 CPS" click
+  benchmark cannot mean the agent clicks 8 times within a turn. It calibrates the *action's
+  yield*, not the agent's decision rate: the agent decides once per turn ("refocuses" at turn
+  cadence); if it chooses `MANUAL_GENERATE`, that single choice's payoff = 8 clips/sec × (however
+  many seconds one turn represents). **What one turn represents in time is not yet defined** —
+  needs a concrete value (e.g. "1 turn = 10s of represented game time") before this calibration
+  means anything; set it once local decision latency is measured, so the two numbers are
+  consistent with each other rather than picked independently.
 
-**Open fork not yet decided, worth naming rather than picking silently:** once one agent
-reliably plays the real game, how does agent #2 enter?
-- **(a) N independent forked-game instances, one per agent, with a shared/competitive overlay**
-  connecting them externally (each agent's own game state stays fully real and unmodified;
-  competition/cooperation is a layer bolted on top, e.g. a shared demand curve computed from
-  each instance's own price/marketing state). Preserves per-agent fidelity completely.
-- **(b) Reimplement the economy natively in swarm-lab's engine** once agent-driving is proven,
-  trading some fidelity for tractable shared-state mechanics (real shared resource pools, a
-  single ownership ledger, etc. — needed for the takeover/market mechanics discussed later).
-Both are legitimate; this plan does not resolve it here. Decide it once Stage 0's own result is
-in hand — it may become obvious which is needed once real game-driving behavior is observed.
+This resolves the "how does agent #2 enter" question that was left open in the prior revision:
+since Stage 0 already produces a shared, tractable, swarm-lab-native economy (not an isolated
+live browser instance per agent), Stage 1's second agent enters directly into that same engine —
+no separate "N independent instances + overlay" architecture is needed.
+
+**What "competition" means without real-time speed, and two execution modes:**
+`resolve_action`'s economy math is near-instant; an actual LLM call is not (real wall-clock
+seconds per decision even on local Ollama). Competition here comes from shared-scarcity
+structure (demand curve, resource pool, ownership threshold) — from *what* agents choose, not
+*how fast*. This was a deliberate trade made when the real game's real-time `setInterval` loop
+was dropped for reproducible discrete turns.
+
+**Resolved: actions are simultaneous per turn, not sequential — real engine change, not
+already-built.** Confirmed directly from `engine/loop.py::SimulationLoop.run()`: today, agents
+act sequentially *within* a turn — each subsequent agent's `observe()` call sees the world
+*after* every earlier-scheduled agent that same turn has already acted, via
+`engine/scheduler.py::Scheduler.next()`'s fixed registration order. That's a genuine first-mover
+advantage (whoever's scheduled first can grab a scarce resource before anyone else's turn even
+starts), and it's also the wrong resolution model for Stage 1's own game: Cournot competition
+(the model already chosen for the demand-curve stage) is *defined* as simultaneous-move — this
+plan now specifies simultaneous resolution to match. Required change: collect every agent's
+decision against the *same* pre-turn snapshot (no agent sees another's same-round choice), then
+apply all resulting deltas together — with an explicit conflict-resolution rule for cases where
+simultaneous choices compete for the same scarce unit (e.g. two agents both GATHER when only
+enough pool remains for one: proportional split vs. a deterministic tie-break needs picking
+before Stage 1 runs, not discovered mid-run).
+Two distinct execution modes, both reusing the same engine: **batch** (many seeds run as fast
+as possible, analyzed afterward via `metrics.json`/`cross_run_summary` — the primary mode for
+the Stage 0–8 experiments) and **live spectator** (one run, WebSocket-streamed to a browser
+dashboard as it happens, no control sent back — already exactly what WANTR's
+`dashboard/server.py::DashboardServer` does: an internal ~60Hz loop broadcasting
+`STATE_UPDATE` at 10Hz). Live mode paces itself naturally off real LLM latency, no artificial
+throttle needed — that throttle is a Track 2, human-in-the-loop-only requirement.
 
 ---
 
 ## Stages 1–8 — incremental multi-agent complexity (unchanged in substance from the prior
-revision, now understood to sit on top of whichever Stage 0 fork is chosen)
+revision, now sitting directly on Stage 0's native swarm-lab economy)
 
 Each stage is its own experiment with its own stated question. Do not start a stage until the
 previous one has run and is understood — per `WORKFLOW-swarm-upgrade-v2`'s own precedent and
