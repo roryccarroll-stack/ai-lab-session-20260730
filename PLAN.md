@@ -95,12 +95,21 @@ never executed live and never rendered. Build:
   exactly for a given input — this is the new, previously-missing zero point validating the
   economic core itself before any second agent exists.
 - **Measure local Ollama decision latency directly, first, before calibrating anything
-  downstream of it.** The only verified latency figure from this whole design process is Sonnet/
-  Claude API (2–5s/call, `REVIEW-swarm-lab-utility-2026-03-19`) — Claude-specific, not measured
-  for local Ollama at all. This number directly sets turns-per-wall-clock-minute for batch runs
-  (the actual throughput behind "many valuable experiments"), and is a prerequisite for defining
-  what one turn represents in time (needed below to calibrate `MANUAL_GENERATE`'s yield) — do
-  not assume a figure, measure it in Stage 0.
+  downstream of it.** The only verified latency figure from this whole design process was Sonnet/
+  Claude API (2–5s/call, `REVIEW-swarm-lab-utility-2026-03-19`) — Claude-specific. A first
+  empirical attempt was made this session: 4 sequential calls to `qwen2.5:7b` (the model named
+  in swarm-lab's own docs and the Zomboid `BUILD-SPEC-V1.md`) via `models/llm.py::_ollama_call`'s
+  exact request shape totaled 111.35s wall-clock (per-call: ~47.9s, 12.3s, 18.7s, 24.2s — first
+  call inflated by model load/warm-up). **These numbers are contaminated, not clean** — confirmed
+  directly, two live lab daemons (`bcd-wake` PID 69618, `bcd-b-free` PID 69073, both hitting
+  `ollama:deepseek-r1:14b` on a 180s interval) were competing for the same local Ollama server
+  during the test. A concurrent-call retest failed 100% (4/4 timeouts, `HTTP:000`, curl exit 28)
+  while those daemons were active, directly confirming the contention. **Protocol, not yet
+  executed cleanly:** pause any Ollama-consuming lab daemon (`kill -STOP <pid>`, resume with
+  `kill -CONT <pid>`) before any latency-sensitive measurement or experiment run — then re-measure
+  for a trustworthy number. This directly sets turns-per-wall-clock-minute for batch runs and is
+  a prerequisite for defining what one turn represents in time (below) — do not use the
+  contaminated numbers above as the final calibration input.
 - **`MANUAL_GENERATE` calibration, resolved:** the engine gives one decision per agent per turn
   (confirmed — no sub-turn granularity in `SimulationLoop.run()`), so the earlier "~8 CPS" click
   benchmark cannot mean the agent clicks 8 times within a turn. It calibrates the *action's
@@ -133,10 +142,23 @@ starts), and it's also the wrong resolution model for Stage 1's own game: Courno
 (the model already chosen for the demand-curve stage) is *defined* as simultaneous-move — this
 plan now specifies simultaneous resolution to match. Required change: collect every agent's
 decision against the *same* pre-turn snapshot (no agent sees another's same-round choice), then
-apply all resulting deltas together — with an explicit conflict-resolution rule for cases where
-simultaneous choices compete for the same scarce unit (e.g. two agents both GATHER when only
-enough pool remains for one: proportional split vs. a deterministic tie-break needs picking
-before Stage 1 runs, not discovered mid-run).
+apply all resulting deltas together — with an explicit, two-tiered conflict-resolution rule,
+since simultaneous clashes come in two genuinely different kinds:
+
+- **Divisible/quantity clashes** (e.g. two agents both `GATHER` when the pool can't cover both
+  full amounts): resolve via proportional split or a deterministic tie-break — which of the two
+  is still open, needs picking before Stage 1 runs — but *not* a fallback to clicking, since real
+  value exists in the pool and discarding it would be wasteful when it doesn't need to be.
+- **Indivisible/exclusive clashes** (e.g. two agents simultaneously crossing the same majority
+  threshold on the same takeover target, Stage 6): there is no partial state to split — control
+  either transfers or it doesn't. Here, the colliding agents specifically (not all 4) fall back
+  to `MANUAL_GENERATE` for that round instead of their intended action. Critically, this must not
+  be silent: the narrative-translation seam must tell the affected agents *why* — "your action
+  collided with Agent X's simultaneous attempt on the same target; this round defaulted to
+  manual generation" — per `CLAIM-swarm-002`'s lesson that unexplained outcomes produce false
+  inferences (an agent that doesn't know why it "just clicked" might wrongly conclude the action
+  is broken or the target is unreachable, rather than understanding it was a same-round
+  collision with a specific rival).
 Two distinct execution modes, both reusing the same engine: **batch** (many seeds run as fast
 as possible, analyzed afterward via `metrics.json`/`cross_run_summary` — the primary mode for
 the Stage 0–8 experiments) and **live spectator** (one run, WebSocket-streamed to a browser
@@ -144,6 +166,15 @@ dashboard as it happens, no control sent back — already exactly what WANTR's
 `dashboard/server.py::DashboardServer` does: an internal ~60Hz loop broadcasting
 `STATE_UPDATE` at 10Hz). Live mode paces itself naturally off real LLM latency, no artificial
 throttle needed — that throttle is a Track 2, human-in-the-loop-only requirement.
+
+**"Simultaneous" is an informational property, not a literal concurrency requirement — confirmed
+empirically, not assumed.** Firing all 4 agents' decision calls as literal concurrent network
+requests was tested directly against local Ollama this session and is **not reliable**: one test
+had a 50% failure rate, a second (under live daemon contention) failed 100% (4/4 timeouts). The
+correct implementation is **sequential HTTP calls that are informationally simultaneous** — each
+agent's decision is requested one after another for engineering reliability, but no agent's
+prompt/evidence ever includes another agent's same-round choice, preserving the game-theoretic
+simultaneity Stage 1's Cournot model needs without depending on unreliable concurrent execution.
 
 ---
 
@@ -268,6 +299,56 @@ spec's planned V2 capabilities (`OutcomeTracker`+success-metric declaration, int
 almost exactly — two independent efforts on this machine converged on the same three
 capabilities as what matters after a stateless baseline works. Worth revisiting as candidate
 Stage 9+ material once Stages 0–8 are validated, not before.
+
+---
+
+## Optional, separate track: computer-use baseline (not part of Stage 0–8, does not block it)
+
+Single-player only, established as its own side-experiment: does Claude (Haiku vs. Sonnet),
+via computer-use, competently play the real, full web version of the game — answering a
+genuinely different question (raw model UI-competence) than the native reimplementation
+pipeline does. Multi-agent extension is a possible later phase, not now.
+
+- **Running it locally is cheap** — the forked `jgmize/paperclips` repo is a lightweight static
+  page with its own `serve.sh`; hosting it costs nothing meaningful. **The real cost is the
+  real-time `setInterval` loop** (confirmed, cannot be sped up without breaking fidelity)
+  combined with computer-use's own per-cycle latency (screenshot → vision → decide → click).
+  Time-box the baseline (e.g. "how far in a fixed 30 real minutes") rather than aim for full
+  completion. The fork's uncommented cheat codes could fast-forward parts of a run, but that
+  changes what's being measured — disclose if used, don't fold in silently.
+- **A local, zero-marginal-cost vision-capable model exists on this machine** — `qwen3.5:latest`
+  (confirmed via `ollama list`: capabilities include `vision`, `thinking`). This makes a
+  free/local computer-use-style loop technically attempted, not hypothetical.
+- **[CUA (trycua)](https://github.com/trycua/cua)** — confirmed real (MIT-licensed, actively
+  maintained): "open-source infrastructure for Computer-Use Agents... sandboxes, SDKs, and
+  benchmarks... control full desktops," vision-language-model-based, not Claude-specific. Solves
+  the "would need to build a harness from scratch" problem. **Not confirmed:** whether it
+  supports a local Ollama backend for the decision-making model — its top-level docs/README
+  contain no mention of Ollama, local models, or a pluggable provider abstraction; the actual
+  `cua-agent` package's provider-selection code was not reached (wrong guessed path, then a
+  context constraint stopped further digging). Open question, not resolved either way.
+- **Unverified, do not build on without independent confirmation:** "Open Computer Use (Yambr)"
+  could not be found via search at all despite a later, very detailed third-party description of
+  its internals — that specificity does not make it verified. "Claw Code Agent" and "LiteLLM
+  Agent Platform" were not checked either way. **litellm is confirmed NOT already integrated
+  into `ai_lab`** (a single passing mention in one old session-close note, not real code/config/
+  dependency anywhere) — "we have this already" does not hold; it would need adding fresh, same
+  as any other new dependency, and swarm-lab's own established, working pattern is raw Ollama
+  HTTP (`urllib` → `/api/generate`), no litellm anywhere in the codebase.
+- Even with a working harness, the deeper open question is unchanged: whether any given free
+  local vision model's GUI coordinate-grounding accuracy is good enough for reliable play — a
+  known, specialized hard problem, not solved just by a model having "vision" in its capability
+  list. Untested here; would need direct measurement before trusting it.
+
+---
+
+## Outstanding operational item — not yet resolved, flagging so it isn't lost
+
+**`bcd-wake` (PID 69618) and `bcd-b-free` (PID 69073) are currently paused via `kill -STOP`**,
+done this session to get a clean Ollama latency measurement, and **have not been resumed** —
+plan-mode restrictions blocked the follow-up `kill -CONT` before this write. Resume with:
+`kill -CONT 69618 69073` (verify PIDs are still current via `ps -p 69618,69073` first, since
+launchd may have cycled them). Do this before treating either daemon's absence as intentional.
 
 ---
 
