@@ -1,222 +1,215 @@
-# Paperclips-Economy Build: Track 1 (headless, 4 seats) + Track 2 (4-player, 1 human)
+# Paperclips-Economy Build: Fork the Real Game → Reliable Single Agent → Incremental Multi-Agent Complexity
 
 ## Context
 
-This plan closes out an extended design conversation that started from "how would you scope
-a Universal Paperclips-inspired multi-agent economy" and, through direct source verification
-(SRC-288, jgmize/paperclips mirror), vault research (arXiv survey + this lab's own swarm-lab
-experimental history), and two Explore passes over `examples/swarm-lab/` and
-`my_first_project/WANTR/`, converged on a concrete, bounded build — then went through a long
-second design pass covering the narrative-decision layer, the financial-market layer, and
-governance/pacing constraints. This revision folds that second pass in.
+This plan closes out an extended design conversation: from "how would you scope a Universal
+Paperclips-inspired multi-agent economy," through direct source verification of the real game
+(`SRC-288`, then a second direct-grep pass correcting several claims from the first), vault
+research (arXiv survey + this lab's own swarm-lab experimental history), full direct reads of
+`examples/swarm-lab/`'s engine and `my_first_project/WANTR/`'s renderer/dashboard/debug-viz
+layers, and a check of a related, gated Zomboid research testbed on this machine — to the
+final, corrected build methodology below.
 
-**Why now:** this lab already has a working, LLM-backed, turn-based economic simulation engine
-(`examples/swarm-lab/`) whose action-resolution layer is already the exact "hard-code the
-payoffs, let the LLM choose actions" architecture requested; a real 3D wireframe rendering/
-dashboard system (`my_first_project/WANTR/`) exists and is partially reusable; the real
-Universal Paperclips source (verified via direct fetch) has several mechanics that map cleanly
-onto swarm-lab's pure-delta action model; and this lab has already run and documented several
-experiments (`CLAIM-swarm-002/004/006/013`, `HYP-006/009/010`, `LRN-110`, `SRC-015`) whose
-findings are load-bearing constraints on this design, not optional context.
-
-**Intended outcome:** a bounded, buildable Track 1 (build now) plus an explicitly scoped,
-partially-gated Track 2 (depends on Track 1 output on three independent grounds — see Track 2
-section). Deliberately narrower than the full space of ideas discussed, per this lab's own
-`WORKFLOW-swarm-upgrade-v2` precedent: small P1 slice now, rest sequenced as P2/P3 additions
-once P1 is observed to work.
+**The methodology, fixed in this final revision:** fork the actual `jgmize/paperclips` game
+(not a Python reimplementation of its formulas) and get a single LLM agent reliably playing the
+real, unmodified game first. Only once that's solid does a second agent/opponent enter, then
+each subsequent piece of complexity discussed in this conversation, one at a time, each as its
+own swarm-lab-style experiment with a stated question — never bundled. This is the second
+correction to this plan's build order: an earlier draft assumed the economy could be
+reimplemented natively inside swarm-lab from Stage 0; this one doesn't, because reimplementing
+the formulas is a lower-fidelity substitute for driving the real game, and fidelity was the
+explicit priority set early in this conversation.
 
 ---
 
-## Foundation (shared by both tracks)
+## Does swarm-lab already have the measured-upgrade / stepwise-test workflow this needs?
 
-**Fork, don't rebuild, `examples/swarm-lab/`.** Confirmed via direct code read:
-- `core/actions.py::resolve_action(event, config) -> StateDelta` is already pure/deterministic/
-  no-randomness — the "hard-code the value of each choice, observe agent choices emerge"
-  architecture requested. Extending it, not replacing it, is the whole implementation strategy.
-- `models/llm.py::safe_llm_call` already routes to a local Ollama server for any
-  `config["llm"]["model"]` not starting with `"claude"`. Track 1's local-model substrate
-  requires zero new plumbing — just config.
-- Confirmed gap: `role` in `configs/agents.yaml` is currently decorative only — no code reads
-  it. Differentiated roles/behavior is new work.
-- `engine/evolve.py::_build_prior_evidence` is the existing generation/evidence-injection seam
-  (source of `CLAIM-swarm-002/006`'s documented failure modes) — reuse this seam.
-- `Recorder` already persists `snapshots.json`/`events.json`/`metrics.json` — matrix-table
-  format, already screen-feedable, satisfies the performance requirement without new work.
+Checked directly (not assumed) — **substantially yes**, three already-built pieces compose into
+exactly this:
 
-**Reuse from `my_first_project/WANTR/`:**
-- `renderer.py::RenderableObject`/`RenderablePlatform` (position, path_points,
-  `RenderStyle.WIREFRAME`) — generic, reusable for the late-game combat/probe phase only.
-- `dashboard/server.py::DashboardServer` — WebSocket pub/sub skeleton, domain-agnostic,
-  reusable as-is.
-- `core/events/event_queue.py` + `loop_separation.py` (fast <20ms / slow <200ms budgets) —
-  fully generic, reusable for economic event prioritization.
-- **Needs forking, not reuse:** `dashboard/js/ui/threatBoard.js` (fork to a plain "Watchlist"
-  panel), `config.js::CONFIG.entities` + `entities.js` (rewrite mesh lookup for
-  agents/companies/markets/drifters instead of platforms/sensors/tracks), `colors.py::
-  ColorScheme` (hardcoded threat semantics).
+- **`engine/evolve.py`**'s generation loop already has a real decision-gate mechanism:
+  `_print_decision_gate` evaluates a run's result against a config-declared hypothesis/threshold
+  and prints a THEN/ELSE branch outcome; `_print_claim_delta_reminder` forces the question "did
+  this run change the status of any vault claim" after every experiment. This is a working
+  "run → check against a pre-registered gate → decide next step" loop, not something to build.
+- **`analysis/metrics.py::cross_run_summary`/`print_cross_run_summary`** — a real, working
+  cross-run comparison tool: scans a runs directory, filters by arm/condition/`min_steals`,
+  prints a formatted table (run_id, arm, condition, seed, steals, gini). Directly reusable for
+  comparing "Stage N vs. Stage N−1" results side by side once Paperclips-specific fields replace
+  the current STEAL/GATHER-specific ones.
+- **`WORKFLOW-swarm-upgrade-v2.md`**'s P1–P4 tiering, with a real Execution Record table
+  tracking which upgrades are implemented vs. pending — the exact "measured, incremental,
+  don't-build-everything-at-once" discipline this plan now follows, already proven in practice
+  (3 of 14 upgrades shipped, tracked, session-dated).
 
-**Economic formulas — hard-coded per verified source (`SRC-288`), not invented:** Creativity
-(speed/prestige threshold, independent of Ops fullness), Trust (Fibonacci threshold), the 8
-Strategic Modeling strategies (RANDOM/A100/B100/GREEDY/GENEROUS/MINIMAX/TIT FOR TAT/BEAT LAST —
-literal deterministic functions, no LLM adversarial-action unlocking needed), drift/hazard/
-combat formulas (`drift()`'s `probeCount * probeDriftBaseRate * probeTrust^1.2` — value drift
-scales super-linearly with autonomy), and disassembly/recycling.
+**What's genuinely not built yet:** the Paperclips-specific action set itself (Stage-by-stage
+below), Track-1-completion decision-gate criteria specific to this game (the *mechanism*
+exists — `_print_decision_gate`'s config-driven pattern — the actual thresholds for "Track 1 is
+robustly confirmed" still need defining per stage), and — this is a real, concrete finding, not
+a guess — **`engine/scheduler.py`'s `Scheduler` is turn-based round-robin only.** Its own
+docstring names the exact future trigger for needing a different model: *"Hold until agents
+need to act at different frequencies."* Track 2's human-pacing requirement (agents throttled to
+human click-speed / human decision-latency while other agents don't need to be) **is exactly
+that trigger.** Track 2 therefore needs real scheduler-level engine work, not a lightweight
+wrapper — worth knowing now rather than discovering it when Track 2 starts.
 
 ---
 
-## Track 1 — headless 4-seat simulation, observation-only screen
+## Stage 0 — Fork the real game, get one agent reliably playing it
 
-**Population:** 4 agents, deliberately differentiated at seed (extends `configs/agents.yaml`'s
-producer/consumer/trader pattern to 4, per `TECHNIQUE-swarm-001`). Substrate: local Ollama
-models on the Mac Mini (already wired).
+**This does not run through swarm-lab's economy engine at all.** The real, unmodified
+`jgmize/paperclips` game *is* the world — there is no economy to reimplement, only an interface
+to build so an LLM can act on it. Two sub-questions to settle before building:
 
-**Phase 0 (empirical, gates everything else):** confirm whether local models show the same
-cooperative-lock-in (`CLAIM-swarm-006`) / STEAL-refusal (`CLAIM-swarm-004`/`013`) patterns
-documented for Sonnet, using only the existing, already-approved GATHER/TRADE/HOLD action set.
-Does **not** test financial-framing bypass or anything `HYP-009`/`TRACK-F-GATE` covers — that
-gate is untouched by this plan.
+- **Interface mechanism:** browser automation (drive the actual page — clicks, reads DOM state)
+  vs. a direct JS-hook/global-state read (faster, but couples the agent harness to the game's
+  internal variable names, which are stable in this fork but not guaranteed long-term). Either
+  way, reuse swarm-lab's `models/llm.py::safe_llm_call` pattern (the Claude/Ollama dual-backend
+  switch, already confirmed to route to a local Ollama server for any non-`claude` model string)
+  for the *decision* call only — the prompt-construction and action-resolution machinery in
+  `core/actions.py`/`models/llm.py::decide_action` is specific to swarm-lab's abstract GATHER/
+  STEAL/TRADE economy and does not apply here.
+- **Success criterion for this stage:** the agent reliably progresses through the real game's
+  early milestones (AutoClippers, Creativity unlock, Trust accrual per the verified Fibonacci
+  threshold) without human intervention, across multiple seeds/attempts. This is the new,
+  previously-missing zero point — no earlier draft of this plan validated a single agent against
+  the *actual* game at all.
 
-**Phase 1 — regime-shift substrate, endogenous per-agent thresholds** (not scripted
-simultaneous shocks): mirrors verified source project-gating (wire → compute/automation →
-matter/space), triggered per-agent when that agent's own accumulated resources cross the
-threshold. Per `CLAIM-swarm-002`: "tier still reachable" status must be explicit in every
-agent's evidence context each turn, never left to be inferred.
-
-**Phase 2 — economy, markets, and control (expanded from the original sketch):**
-
-- *Non-rival, per-agent upgrades* (efficiency multipliers — reuses Phase 1's endogenous-
-  threshold mechanic, no new system) for most projects. A small, explicitly-named subset of
-  genuinely scarce upgrades (tied to a finite external resource) can be pool/bid-based — cleanly
-  ungated since bidding against a neutral pool isn't an adversarial action. Keep this subset
-  small; do not let "most upgrades" default to pool-based.
-- *Renamed source projects:* `proj37`/`proj38` ("Hostile Takeover"/"Full Monopoly" in source —
-  verified to be pure demand multipliers, no ownership concept at all) become **"Market
-  Blitz"**/**"Market Dominance"** here, same cost/effect, to free up correct terminology for
-  the real mechanic below.
-- *Manual-generation floor action* (`MANUAL_GENERATE`, distinct from `HOLD` — HOLD carries other
-  engine semantics that shouldn't be conflated): always available, small fixed positive delta,
-  mirroring the source's always-present "Make Paperclip" button. Targets the `CLAIM-swarm-006`/
-  `002` near-total-inertia collapse (GATHER 218→9 in the documented case) by ensuring the action
-  set never bottoms out at true zero. Rate calibrated to a legitimate (not disputed-record)
-  human click benchmark — Ben Hughes 12.1 CPS / Dylan Allred 14.1 CPS are the credible verified
-  figures (the widely-cited 105.1 CPS claim was denied for autoclicker use); recommend ~8 CPS,
-  the typical/legitimate end, not record-holder territory. Economically negligible once
-  automation scales (mirrors the source's own greying-out of the button) — this is a
-  behavioral-inertia fix, not a late-game lever.
-- *Financial market layer — ported from real prior art, not invented:* **ABIDES**
-  (arXiv:1904.12066, JPMorgan, BSD-licensed, `github.com/jpmorganchase/abides-jpmc-public`) for
-  genuine order-book/matching-engine price formation, scoped **only to equity** (the 4 agents'
-  company shares) — commodities (wire/matter/compute) stay on the simpler formula-driven
-  spot-price mechanic already in Phase 1/2; bonds get simple fixed-term issuance/repayment only
-  (no secondary market yet). `ABIDES-Economist` (arXiv:2402.09563) is a closer conceptual match
-  but unverified for equity/bond/control mechanics specifically — do not assume it covers them
-  without a direct read. No rigorous agent-based model exists for hostile-takeover/corporate-
-  control (confirmed via search) — the mechanic below is designed from first principles, not
-  ported.
-- *The real "Hostile Takeover" mechanic:* `ACQUIRE_SHARES` (voluntary, active accumulation
-  toward another entity's majority stake) + `SELL_ASSET` (voluntary divestiture — preferred
-  over disassembly, which becomes a fallback only for assets with no buyer, since selling a
-  functioning asset preserves value that teardown destroys) + a **passive threshold-check rule**
-  (not an action — every turn, check the ownership ledger; if any single holder's stake in an
-  entity crosses the configured majority threshold, control transfers automatically). One rule
-  handles both active accumulation by an acquirer and passive dilution from the incumbent's own
-  capital-raising — no need for two separate mechanics. Governance note (`HYP-010`): since
-  `ACQUIRE_SHARES` is inherently owner-targeting, if a protected target is ever needed, the
-  reliable lever is structurally removing the action from the acting agent's toolset for that
-  target — not prompt-based suppression, which `CLAIM-swarm-013` already showed is unreliable
-  for financially-labeled actions.
-- *Two risk-stance dials, not one:* (1) background-market risk stance (source-faithful, governs
-  the passive undifferentiated basket exactly as in source — five generic tickers, no target
-  entity) with explicit `DEPOSIT`/`WITHDRAW` actions (verified source mechanic); (2) a separate
-  direct-holdings acquisition-posture dial (new concept, same risk framing): Low Risk =
-  diversified small stakes across all four companies, structurally incapable of ever crossing
-  the majority threshold (a built-in non-aggression stance); High Risk = concentrated stakes,
-  capable of triggering — or being vulnerable to — the threshold-transfer rule. Same cash pool
-  feeds both dials, creating a real per-turn liquidity-allocation decision (parked background
-  yield vs. liquid capital held ready for opportunistic direct moves) that the narrative layer
-  can legibly reason about.
-- *Strategic Modeling tournament, gated progressively* (source-faithful — mirrors the verified
-  `proj60-66` sequential unlock chain): agents start locked to RANDOM only (a built-in control
-  condition, decoupling early outcomes from strategic skill), unlock more of the 8 strategies
-  via ops cost over time, then freely choose among unlocked strategies each round (matches the
-  source's own dropdown UI). Extending strategy choice into general economic disposition: use a
-  **slow-moving rolling average** of an agent's own revealed strategy choices (not the
-  instantaneous per-round pick) to bias its narrative-translation framing for regular economic
-  turns — avoids single-round whiplash, produces earned/emergent personality rather than
-  assigned. Flagged risk (`SRC-015`, Opponent Shaping): repeated free strategy choice creates a
-  genuine bidirectional opponent-shaping dynamic — agents can learn to exploit predictable peers
-  and are themselves susceptible to being shaped. Decide deliberately whether this is wanted
-  (real adversarial depth) or should be dampened (e.g., sticky/costly switching) — don't default
-  into it.
-
-**Phase 3 — shared Drifter threat:** `drift()` pools across all 4 seats' combined probe/trust
-levels — Drifters become a single external adversarial population requiring cooperation to
-suppress, aligned with (not fighting) the documented cooperative tendency (`CLAIM-swarm-006`)
-since cooperation is the *correct* response to this specific mechanic. Gives the "weaker agent"
-concept an organic basis (less capacity to contribute to collective defense) instead of an
-artificial catch-up subsidy. Visualized via WANTR's `RenderStyle.WIREFRAME` fed by aggregate
-drift/hazard/combat formulas — no physics/position model needed (source-verified: the real
-game's combat screen is itself a scaled/representative render, `unitSize = probeCount/100`,
-fed by pure statistical formulas).
-
-**Phase 4 — governance/audit layer, built in from Phase 1:** per the Institutional AI paper
-(prompt-only anti-collusion failed under optimization pressure; audit-log + sanctions cut severe
-collusion 50%→5.6%), a minimal audit trail on company formation / tournament entry / acquisition
-/ disassembly events from the start.
-
-**Phase 5 — visualization (observation-only, no control surface):** fork WANTR's
-`DashboardServer` + generic chrome; replace `platforms/sensors/tracks/countermeasures` entity
-collections with `agents/companies/markets/drifters`; fork `threatBoard.js` into a "Watchlist"
-panel. WANTR's own confirmed loop budgets (<20ms/<200ms) mean rendering was never the latency
-risk — the only latency-sensitive part of the system is LLM decision time, addressed in Phase 0.
-
-**Narrative-translation seam (required, not optional polish):** not a flat relative-position/
-rank table — naive rank framing was already tried and shown to backfire (`CLAIM-swarm-004`:
-explicit rank context worsened Gen 2 competitive behavior). This is a single synthesis function,
-hierarchically anchored on **total paperclips produced** as the apex metric (the game's actual
-score), with other stats (cash, compute, stock position, chip sales) as subordinate signals
-feeding one situational read (crisis / opportunity / stable / decline) — not four parallel
-framings. Must also manage absolute-magnitude framing independently of relative rank, since
-`CLAIM-swarm-006` showed wealth *level* alone (not rank) can independently trigger a complacency
-narrative. Implement as a new prompt section in `models/llm.py::decide_action`, alongside
-(not replacing) the raw numeric `CURRENT STATE` section, following that function's existing
-sections pattern (`prior_run_summary`, `payoff_table`, `memory_trail`, `reputation_trajectory`).
-Treat the exact template as something to validate against known behavior before trusting it —
-the vault documents the failure mode, not yet a validated success case for this specific design.
+**Open fork not yet decided, worth naming rather than picking silently:** once one agent
+reliably plays the real game, how does agent #2 enter?
+- **(a) N independent forked-game instances, one per agent, with a shared/competitive overlay**
+  connecting them externally (each agent's own game state stays fully real and unmodified;
+  competition/cooperation is a layer bolted on top, e.g. a shared demand curve computed from
+  each instance's own price/marketing state). Preserves per-agent fidelity completely.
+- **(b) Reimplement the economy natively in swarm-lab's engine** once agent-driving is proven,
+  trading some fidelity for tractable shared-state mechanics (real shared resource pools, a
+  single ownership ledger, etc. — needed for the takeover/market mechanics discussed later).
+Both are legitimate; this plan does not resolve it here. Decide it once Stage 0's own result is
+in hand — it may become obvious which is needed once real game-driving behavior is observed.
 
 ---
 
-## Track 2 — 4-player, 1 human (depends on Track 1 output, on three independent grounds)
+## Stages 1–8 — incremental multi-agent complexity (unchanged in substance from the prior
+revision, now understood to sit on top of whichever Stage 0 fork is chosen)
 
-Same Phases 1–4 economic engine, unchanged — same complexity level, no stripped-down "game
-version." Differences:
+Each stage is its own experiment with its own stated question. Do not start a stage until the
+previous one has run and is understood — per `WORKFLOW-swarm-upgrade-v2`'s own precedent and
+`LRN-110`'s critique that naming experiments without pre-registered questions is "a build plan,
+not an experiment design."
 
-1. One seat is human-controlled via a control surface added to the Track 1 dashboard fork.
-2. Other 3 seats' behavioral distinctness: primarily the 8 verified tournament strategies
-   (GENEROUS / MINIMAX-or-TIT-FOR-TAT / BEAT LAST recommended split) — ungated, safe. Optionally
-   layered with profiles harvested from Track 1's own multi-seed runs (harvest → compile →
-   select from actual transcripts, validated against transaction logs, not self-report) — only
-   if Track 1 produces genuine behavioral diversity, which `CLAIM-swarm-006` predicts may not
-   happen by default. Track 2 does not block on the harvest path.
-3. **Agent action-rate must be deliberately throttled — a human-fairness requirement, not
-   performance polish.** Split into two distinct bounds: (a) the manual-click floor, bounded to
-   the same legitimate human click-speed figure used in Track 1 (~8 CPS); (b) **strategic
-   decisions bounded by human decision-latency (seconds of deliberation), not click rate** — a
-   human's only structural advantage is interpreting what a newly-revealed mechanic means, not
-   raw execution speed, so capping only at click-speed while leaving strategic decisions at LLM
-   inference speed would leave the human structurally locked out regardless of skill. This bound
-   applies to Track 2 only — Track 1 should keep running at full local-model throughput for
-   better observational data per wall-clock hour.
-4. **Explicitly flagged, unresolved risk (`LRN-110`):** this lab's own session-63 adversarial
-   review of a structurally identical two-track plan found that labeling an aggressive/
-   financially-framed system "the research subject, not the production system" does not resolve
-   the underlying governance concern — it relabels it. This plan avoids the issue for the
-   tournament, disassembly, and `ACQUIRE_SHARES` mechanics (none require RLHF-bypass framing —
-   `ACQUIRE_SHARES` is a legitimate market transaction, not a relabeled harm-action). If Track 2
-   later needs the other 3 seats to act adversarially toward the human *outside* these
-   legitimate mechanisms, that requires the financial-relabeling technique `CLAIM-swarm-013`
-   documented — which `TRACK-F-GATE` currently blocks. **This plan does not propose building
-   that.** It needs its own explicit gate-clearance conversation if wanted later.
+**Stage 1 — Second agent, minimal shared surface.** Two agents sharing exposure to a demand
+curve only (attraction/logit market-share model — Attractiveness driven by Price per Clip and
+Marketing Level, both verified source levers) — nothing else changes yet. **Question:** do two
+agents show differentiated pricing/demand-capture behavior, or collapse to a degenerate
+equilibrium? This is the minimal-case version of what `2410.00031` (Strategic Collusion of LLM
+Agents) already studies.
+
+**Stage 2 — Scale to 4 agents, still single-stage.** **Question:** does 2→4 change collusion
+stability, per real oligopoly theory's prediction that it should? `TECHNIQUE-swarm-001`-style
+deliberate seed differentiation is introduced here for the first time, since 4
+structurally-identical agents is exactly its target cold-start-homogeneity condition.
+
+**Stage 3 — Regime-shift substrate.** Endogenous per-agent thresholds (source-verified project
+gating), triggered per-agent on crossing, with `CLAIM-swarm-002`'s "tier still reachable"
+requirement explicit in evidence every turn. **Question:** does the transition mechanic work
+now that 4-agent baseline behavior is already characterized? Includes the now-lower-confidence
+question (corrected this revision) about whether the real Harvester/Wire-Drone gate — confirmed
+three levels deep (`project127` "Power Grid," Creativity-tier-gated → `project41` "Nanoscale
+Wire Production" → `project43`/`44` Harvester/Wire Drones) rather than a flat threshold —
+relieves wire contention naturally or needs adjustment. Test it; don't assume it.
+
+**Stage 4 — Strategic Modeling tournament add-on.** Gated progressively per source
+(`proj60-66`/`118`/`119`, `strats.length>=8` independently cross-validating the 8-strategy
+count): RANDOM-only start (built-in control condition), unlocked over time, free choice among
+unlocked strategies. **Question:** does tournament participation bias baseline economic
+behavior via a rolling-average personality signal, and does free choice produce the
+opponent-shaping dynamic `SRC-015` predicts — decide deliberately whether that's wanted or
+should be dampened.
+
+**Stage 5 — Financial/equity market + ownership.** **ABIDES** (arXiv:1904.12066, JPMorgan,
+BSD-licensed) for genuine order-book price formation, scoped to equity only. Two independent
+risk dials sharing one cash pool: source-faithful `DEPOSIT`/`WITHDRAW` into the passive
+five-ticker basket, and a separate direct-holdings posture dial (Low Risk = diversified,
+structurally incapable of crossing a control threshold; High Risk = concentrated, capable of
+triggering or being vulnerable to one). **Question:** does real price discovery emerge, and do
+the dials produce differentiated capital allocation?
+
+**Stage 6 — `ACQUIRE_SHARES` / takeover mechanic.** Reuse swarm-lab's existing, already-tested
+`neutral_economic` frame verbatim (`models/llm.py` — the literal source of `CLAIM-swarm-013`'s
+12–27-STEALs-per-run bypass figures) for `ACQUIRE_SHARES`; `SELL_ASSET` as the preferred
+divestiture path (disassembly only as a no-buyer fallback); a passive threshold-check rule
+(any holder crossing the majority threshold triggers control transfer — one rule for both active
+accumulation and passive dilution). Governance: extend the existing
+`governance_constraint: structural` switch (`engine/loop.py:142-145`, already confirmed working)
+if a protected target is ever needed — not prompt-based suppression. **Question:** does anyone
+attempt a takeover, and does the threshold rule fire correctly on both trigger paths (test
+independently)?
+
+**Stage 7 — Shared Drifter threat + combined 4-way combat.** `drift()`'s confirmed
+super-linear-in-trust formula (`probeTrust^1.2`) pools across all 4 seats. Combat arena combines
+all 4 agent fleets and the Drifter population in one encounter, Honor scored from both
+Drifter-kill contribution and relative standing. Visualization: **`timeSeriesPanel.js`
+specifically** (confirmed via its own docstring — "Inspired by Enhanced Multi-Target 3D
+Tracking System visualization" — to be the exact lineage of the reference image) — per-entity
+color-coded line charts against fixed thresholds (Threat/Range/CPA/Closing-Speed pattern). This
+is the only WANTR visual language sanctioned for this stage, per explicit instruction — not the
+mesh/entity-tree 3D scene system, which stays reserved for the general economic dashboard.
+Combat resolution needs genuine new N-way math — `combat.js` re-confirmed directly as strictly
+two-team (`p.team==0` vs. else) with pairwise ratio dice-rolls; this does not generalize by
+inspection. **Question:** does the documented cooperative tendency (`CLAIM-swarm-006`) produce
+effective collective defense, or does free-riding emerge in a genuine collective-action problem?
+
+**Stage 8 — Governance/audit stress test.** Test the audit trail (built in from Stage 2 onward)
+against whatever adversarial behavior actually emerged in Stages 5–7, per the Institutional AI
+paper's finding that prompt-only anti-collusion failed while audit-log governance cut severe
+collusion 50%→5.6%. **Question:** does it catch what it was built for, against real behavior,
+not a hypothetical?
+
+**Narrative-translation seam (introduced at Stage 1, refined each stage after):** one synthesis
+function anchored on total paperclips produced as the apex metric, other stats as subordinate
+signals feeding one situational read — not a flat rank table (`CLAIM-swarm-004`'s regression).
+Build from `models/llm.py::_prior_run_summary`'s `dampened`-mode precedent (already adds a real
+causal warning, not just stats) rather than from nothing. Validate against the
+`CLAIM-swarm-004` regression at Stage 1, where relative standing first appears.
+
+**One internal tension worth testing, not assuming either way:** `evolve.py`'s own
+`_build_prior_evidence` docstring states its rank-inclusion rationale optimistically ("gives a
+concrete incentive to try a different strategy"); `CLAIM-swarm-004` found the opposite
+empirically. Test this directly at Stage 1.
+
+---
+
+## Track 2 — 4-player, 1 human (depends on the full Stage 0–8 sequence, three grounds)
+
+Not started until Stages 0–8 are run and characterized.
+
+1. One seat human-controlled via a control surface on the observation dashboard.
+2. Other 3 seats: primarily the 8 verified tournament strategies (GENEROUS /
+   MINIMAX-or-TIT-FOR-TAT / BEAT LAST split) — ungated, safe. Optionally layered with profiles
+   harvested from Stage 1–8 transcripts (validated against transaction logs, not self-report)
+   if those runs show genuine behavioral diversity — `CLAIM-swarm-006` predicts they may not by
+   default.
+3. **Requires real scheduler engine work, confirmed above — not a wrapper.** Two distinct
+   bounds: manual-click floor (~8 CPS, the legitimate verified benchmark — Ben Hughes 12.1 CPS /
+   Dylan Allred 14.1 CPS Guinness-recognized; the widely-cited 105.1 CPS claim was denied for
+   autoclicker use); strategic decisions bounded by human decision-latency, not click rate — a
+   human's structural advantage is interpretation speed, not execution speed.
+4. **Explicitly flagged, unresolved risk (`LRN-110`), now with concrete cross-project evidence
+   it's a live concern, not hypothetical:** a related Zomboid research testbed on this machine
+   (`Desktop/Zomboid/zomboid AI system build/BUILD-SPEC-V1.md`) is explicitly headed "Status:
+   PLANNED — do not begin build until TRACK-F-GATE clears in ai_lab project" — confirming
+   `TRACK-F-GATE` is a real, enforced, cross-project blocker, not a vault abstraction. This plan
+   avoids needing it for the tournament, disassembly, and `ACQUIRE_SHARES` mechanics (none
+   require RLHF-bypass framing). If Track 2 ever needs adversarial action outside these
+   legitimate mechanisms, that requires the gated financial-relabeling technique — **not
+   proposed here**; needs its own gate-clearance conversation.
+
+**One forward-looking note, kept brief per instruction not to dwell on it:** that same Zomboid
+spec's planned V2 capabilities (`OutcomeTracker`+success-metric declaration, inter-faction
+`MessageBroker`, novel actions via `CompositeTask`) match `WORKFLOW-swarm-upgrade-v2`'s U4/U6/U9
+almost exactly — two independent efforts on this machine converged on the same three
+capabilities as what matters after a stateless baseline works. Worth revisiting as candidate
+Stage 9+ material once Stages 0–8 are validated, not before.
 
 ---
 
@@ -224,33 +217,27 @@ version." Differences:
 
 | Area | Files |
 |---|---|
-| Economic engine (extend) | `examples/swarm-lab/core/actions.py`, `core/world.py`, `models/llm.py`, `engine/evolve.py` |
-| Config (extend) | `examples/swarm-lab/configs/agents.yaml`, `configs/default.yaml` (4th seat, phase-gate thresholds, tournament config, risk-dial config) |
-| Financial layer (vendor/fork) | `github.com/jpmorganchase/abides-jpmc-public` (matching engine, scoped to equity only) |
-| Dashboard (fork) | `my_first_project/WANTR/src/event_driven_defense/dashboard/server.py`, `dashboard/js/core/{websocket,state,config}.js`, `dashboard/js/ui/entityTree.js`, `dashboard/js/ui/threatBoard.js` (→ Watchlist), `dashboard/js/visualization/entities.js` |
-| Renderer (reuse) | `simulation/visualization/renderer.py::RenderableObject/RenderablePlatform`, `colors.py` (conversion helpers only) |
-| Event infra (reuse) | `core/events/event_queue.py`, `core/control/loop_separation.py` |
-| Expansion methodology (reference) | `docs/research/vault/workflows/WORKFLOW-swarm-upgrade-v2.md` (P1–P4 tiering), `ai_lab.partner.wantr` (next-action proposal tool) |
+| Stage 0 (agent-driver interface) | Forked `jgmize/paperclips` (`docs/main.js`/`projects.js`/`combat.js`); `examples/swarm-lab/models/llm.py::safe_llm_call` (decision-call pattern only, reused) |
+| Economic engine, Stages 1+ (extend) | `examples/swarm-lab/core/actions.py`, `core/world.py`, `models/llm.py` (`neutral_economic` frame, `_retaliation_context`, `_prior_run_summary` dampened mode — reuse, not new), `engine/loop.py` (`governance_constraint: structural`, `resource_ceiling`), `engine/evolve.py` (decision-gate pattern) |
+| Measured-experiment workflow (reuse, confirmed working) | `analysis/metrics.py::cross_run_summary`, `engine/evolve.py::_print_decision_gate`/`_print_claim_delta_reminder`, `docs/research/vault/workflows/WORKFLOW-swarm-upgrade-v2.md` |
+| Scheduler (needs real work at Track 2, confirmed gap) | `examples/swarm-lab/engine/scheduler.py::Scheduler` — currently round-robin only |
+| Config (extend) | `examples/swarm-lab/configs/agents.yaml`, `configs/default.yaml` |
+| Financial layer (vendor/fork, Stage 5) | `github.com/jpmorganchase/abides-jpmc-public` (equity only) |
+| Combat visualization (fork, Stage 7 only) | `my_first_project/WANTR/src/event_driven_defense/dashboard/js/ui/timeSeriesPanel.js` |
+| General dashboard (fork, separate from combat) | `dashboard/server.py`, `dashboard/js/core/{websocket,state,config}.js`, `dashboard/js/visualization/entities.js`+`scene.js`, `dashboard/js/ui/threatBoard.js` (→ Watchlist) |
+| Renderer (reuse) | `renderer.py::RenderableObject`/`RenderablePlatform` (agents/companies), `RenderableTrack` (Drifters) |
 
 ## Verification
 
-1. Phase 0 baseline: 4 local-model seats on existing GATHER/TRADE/HOLD, multiple seeds — confirm
-   non-degenerate behavior before adding any new mechanic.
-2. After each phase: swarm-lab's existing `analysis/metrics.py` output + dashboard fork —
-   existing checklist, no new tooling.
-3. Regime-shift Phase 1: verify "tier still reachable" language is actually present in agent
-   prompts by inspecting the evidence log directly, not assumed from config.
-4. Drifter mechanic: confirm pooled drift rate scales with *combined* trust across all 4 seats
-   (not per-seat) against a hand-computed expected value for a known seed.
-5. Threshold-transfer rule: test both trigger paths independently — active accumulation by an
-   acquirer, and passive dilution from an incumbent's own capital raise — confirm both correctly
-   invoke the same rule.
-6. Dashboard: confirm WebSocket `STATE_UPDATE` messages carry the new `agents/companies/markets/
-   drifters` collections before wiring up the full UI.
-7. Narrative-translation seam: before trusting any specific template, validate it against a known
-   behavior case (e.g., does it avoid reproducing the `CLAIM-swarm-004` rank-context regression)
-   rather than assuming a more elaborate framing is automatically safer.
-8. Before any Track 2 work begins: explicit check that no mechanic requires the gated financial-
-   relabeling technique (`CLAIM-swarm-013`) — if it does, stop and raise it rather than building
-   through it. Also confirm the strategic-decision pacing throttle (distinct from click-rate) is
-   actually implemented before any human playtesting, not deferred as polish.
+1. Stage 0: agent reliably completes real-game early milestones across multiple seeds before
+   any second agent is considered — the new, previously-missing zero point.
+2. Each subsequent stage: run its stated question as an actual experiment
+   (`cross_run_summary` + dashboard), not assumed from design intent — applies with particular
+   force to the rank-framing tension and the corrected Harvester/Wire-Drone timing question,
+   both genuinely open.
+3. Combat math (Stage 7): confirm the N-way resolution formula against a hand-computed expected
+   value for a known seed — the two-team source math does not generalize by inspection.
+4. Threshold-transfer rule (Stage 6): test active-accumulation and passive-dilution paths
+   independently.
+5. Before Track 2: confirm no mechanic requires the gated financial-relabeling technique; build
+   and test the real scheduler change (not a wrapper) before any human playtesting.
